@@ -74,6 +74,17 @@ ms-cli chat read <conversation-id> --json   # JSON出力
 
 未読メッセージには `[NEW]` タグが表示される。
 
+### メッセージ検索
+```bash
+ms-cli chat search "脆弱性診断"                  # 1:1・グループ・チャネル・会議チャットを横断（新しい順に10件）
+ms-cli chat search "見積" -n 30 --since 2026-11-01
+ms-cli chat search "from:松原 デプロイ"          # KQL が使える（from:, sent>= など）
+ms-cli chat search "見積" --json
+```
+
+Teams の検索ボックスと同じ Substrate 検索 API を使う（Graph の `/search/query` は Teams クライアントのトークンに `Chat.Read` がないため使えない）。
+各結果の `conv:` は `chat read` に、チャネル投稿の `thread:` は `chat thread <conv> <thread>` にそのまま渡せる。
+
 ### メッセージ送信
 ```bash
 ms-cli chat send <conversation-id> "メッセージ本文"

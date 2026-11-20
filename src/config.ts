@@ -17,6 +17,7 @@ export interface Config {
   refreshTokenIssuedAt?: number; // unix timestamp (seconds)
   outlookToken?: string;
   graphToken?: string;
+  substrateToken?: string; // Substrate search (Teams message search)
   formsToken?: string;
   formsTokenExp?: number;
   formsUserId?: string;

@@ -4,6 +4,7 @@ import { listAccounts } from "./config.js";
 import { chatList, chatRead, chatSend, chatMarkRead, chatThread, chatListEntries, printChatEntries, type ChatEntry } from "./api.js";
 import { mailList, mailRead, mailSearch, mailDraft, mailSend, mailCompose, mailReply, mailOpen, mailAttachments, calendarList, calendarRead, calendarToday, calendarSchedule, calendarFindSlot } from "./outlook-api.js";
 import { spSites, spDrives, spFiles, spDownload, spSearch, spRecent, spOpen, spUpload, spConvert, spDelete, spUploadConvert, spMkdir, spShare } from "./sharepoint-api.js";
+import { chatSearch } from "./teams-search.js";
 import { formsList, formsRead, formsResponses, formsGroup } from "./forms-api.js";
 import { requireTouchId } from "./touchid.js";
 import { resolveId } from "./id-map.js";
@@ -226,6 +227,19 @@ chat
       await ensureToken();
       await chatRead(id, { limit: parseInt(opts.limit), json: opts.json });
     });
+  });
+
+chat
+  .command("search <query>")
+  .description("Search Teams messages (chats, channels, meetings). KQL works: from:, sent>=")
+  .option("-n, --page-size <n>", "Number of results", "10")
+  .option("--since <date>", "Only messages sent on/after YYYY-MM-DD")
+  .option("--json", "Output raw JSON")
+  .option("-a, --account <ref>", "Limit to one account (default: all tenants)")
+  .action(async (query: string, opts) => {
+    await fanOut(opts.account, async () => {
+      await chatSearch(query, { pageSize: parseInt(opts.pageSize), since: opts.since, json: opts.json });
+    }, { membersOnly: true });
   });
 
 chat
