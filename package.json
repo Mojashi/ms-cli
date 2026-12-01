@@ -9,7 +9,8 @@
     "cli": "tsx src/index.ts"
   },
   "dependencies": {
-    "commander": "^13.1.0"
+    "commander": "^13.1.0",
+    "marked": "^18.3.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

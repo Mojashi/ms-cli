@@ -92,6 +92,8 @@ ms-cli chat send <conversation-id> "本文" --attach a.mp4 b.pdf   # 添付（�
 ms-cli chat send <channel-conv-id> "本文" -r <親メッセージID>        # チャネルのスレッドへ返信
 ```
 
+本文は Markdown として送る（見出し・太字 / 斜体 / 取り消し線・リスト（入れ子・番号付き・タスク）・リンク・引用・コード・表・区切り線）。チャット流の書き方もそのまま通る: 1 つの改行はそのまま改行、「・」「•」の行は箇条書き、リストの字下げはスペース 2 つで 1 段、本文中の HTML タグは文字として表示。引数の中の文字どおりの `\n` は改行になる。
+
 ### 既読にする
 ```bash
 ms-cli chat mark-read <conversation-id>
@@ -135,6 +137,8 @@ ms-cli mail draft --to user@example.com -s "件名" -b "<p>HTML本文</p>" --htm
 ms-cli mail draft --to user@example.com -s "件名" -b "本文" --importance High
 ms-cli mail draft --to user@example.com -s "件名" -b "本文" --attach a.pdf b.xlsx  # 添付（1件150MBまで）
 ```
+
+本文（`mail draft` / `mail compose` / `mail reply`）は `chat send` と同じく Markdown として HTML にする。`--html` を付けたときは書いた HTML をそのまま使う。
 
 下書きフォルダの確認: `ms-cli mail list -f drafts`
 

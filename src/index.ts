@@ -3,6 +3,7 @@ import { existsSync } from "fs";
 import { basename } from "path";
 import { tokenStatus, refresh, isTokenValid, tryRefresh, webViewLogin, authList, authUse, authRemove, syncTenants } from "./auth.js";
 import { listAccounts } from "./config.js";
+import { unescapeNewlines } from "./text-html.js";
 import { chatList, chatRead, chatSend, chatMarkRead, chatThread, chatLabel, chatListEntries, printChatEntries, type ChatEntry } from "./api.js";
 import { mailList, mailRead, mailSearch, mailDraft, mailSend, draftOutgoing, mailCompose, mailReply, mailOpen, mailAttachments, calendarList, calendarRead, calendarToday, calendarSchedule, calendarFindSlot } from "./outlook-api.js";
 import { spSites, spDrives, spFiles, spDownload, spSearch, spRecent, spOpen, spUpload, spConvert, spDelete, spUploadConvert, spMkdir, spShare, uploadChatFile } from "./sharepoint-api.js";
@@ -115,7 +116,13 @@ async function mergedChatList(
  * ID can be read without knowing which tenant it belongs to.
  */
 async function firstAccount(accountRef: string | undefined, fn: () => Promise<void>): Promise<void> {
-  const keys = accountRef ? [accountRef] : listAccounts().map((a) => a.key);
+  // 使用中のアカウントから試す。48:notes のようにどのアカウントにもある ID は、
+  // 送信（使用中のアカウントで行う）と同じアカウントのものを読むため
+  const keys = accountRef
+    ? [accountRef]
+    : listAccounts()
+        .sort((a, b) => Number(b.current) - Number(a.current))
+        .map((a) => a.key);
   if (keys.length <= 1) {
     await (keys[0] ? withAccount(keys[0], fn) : fn());
     return;
@@ -249,7 +256,8 @@ chat
   .description("Send a message to a conversation (shows a preview, then asks for macOS authentication)")
   .option("-r, --reply-to <messageId>", "Reply in a channel thread (the thread's root message id)")
   .option("--attach <files...>", "Attach files (uploaded to your OneDrive \"Microsoft Teams Chat Files\", shared within the organization)")
-  .action(async (id: string, message: string, opts: { replyTo?: string; attach?: string[] }) => {
+  .action(async (id: string, rawMessage: string, opts: { replyTo?: string; attach?: string[] }) => {
+    const message = unescapeNewlines(rawMessage);
     const attach = opts.attach ?? [];
     for (const path of attach) {
       if (!existsSync(path)) {

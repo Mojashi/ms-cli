@@ -6,6 +6,7 @@ import { shortId, registerIds } from "./id-map.js";
 import { ensureGraphToken } from "./sharepoint-api.js";
 import { printAccountHeader } from "./api.js";
 import type { Outgoing } from "./touchid.js";
+import { markdownToHtml, unescapeNewlines } from "./text-html.js";
 
 const TEAMS_CLIENT_ID = "1fec8e78-bce4-4aaf-ab1b-5451cc387264"; // Microsoft Teams native client
 const OUTLOOK_BASE = "https://outlook.office.com/api/v2.0/me";
@@ -621,18 +622,12 @@ export async function mailReply(
 }
 
 function prepareBody(text: string, html?: boolean): { ContentType: string; Content: string } {
-  // Unescape literal \n from CLI args
-  const unescaped = text.replace(/\\n/g, "\n");
+  const unescaped = unescapeNewlines(text);
   if (html) {
     return { ContentType: "HTML", Content: unescaped };
   }
-  // Convert plain text to HTML to preserve newlines
-  const escaped = unescaped
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/\n/g, "<br>");
-  return { ContentType: "HTML", Content: `<div style="font-family:sans-serif">${escaped}</div>` };
+  // Markdown として HTML にする（段落・改行・見出し・リスト・太字・表など）
+  return { ContentType: "HTML", Content: `<div style="font-family:sans-serif">${markdownToHtml(unescaped)}</div>` };
 }
 
 function parseRecipient(addr: string): { EmailAddress: { Address: string; Name?: string } } {

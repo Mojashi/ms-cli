@@ -15,12 +15,29 @@ export type Outgoing = {
 
 const KIND_ICON: Record<Outgoing["kind"], string> = { chat: "💬", mail: "✉️" };
 
-// ダイアログに収まる長さ。超えた分は「…」で切る
-const BODY_PREVIEW_CHARS = 240;
+// ダイアログに収まる量。超えた分は「…」で切る
+const BODY_PREVIEW_LINES = 12;
+const BODY_PREVIEW_CHARS = 400;
 
-function truncate(text: string, max: number): string {
-  const flat = text.replace(/\s*\n\s*/g, " ⏎ ").trim();
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+/** 行と字下げ（リストの入れ子）は残し、続く空行は 1 つにまとめて、収まる量で切る */
+function preview(text: string): string {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l, i, all) => l !== "" || (i > 0 && all[i - 1] !== ""));
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  const shown: string[] = [];
+  let chars = 0;
+  for (const line of lines) {
+    if (shown.length === BODY_PREVIEW_LINES || chars + line.length > BODY_PREVIEW_CHARS) {
+      const room = BODY_PREVIEW_CHARS - chars;
+      if (shown.length < BODY_PREVIEW_LINES && room > 20) shown.push(line.slice(0, room));
+      return [...shown, "…"].join("\n");
+    }
+    shown.push(line);
+    chars += line.length;
+  }
+  return shown.join("\n");
 }
 
 /** 認証ダイアログと端末に出す文面 */
@@ -28,7 +45,7 @@ export function describeOutgoing(o: Outgoing): string {
   const lines = [`${KIND_ICON[o.kind]} ${o.action}`, `👤 ${o.to}`];
   if (o.subject !== undefined) lines.push(`📝 ${o.subject}`);
   if (o.attachments?.length) lines.push(`📎 ${o.attachments.join(", ")}`);
-  lines.push("────────────", truncate(o.body, BODY_PREVIEW_CHARS) || "(本文なし)");
+  lines.push("────────────", preview(o.body) || "(本文なし)");
   return lines.join("\n");
 }
 

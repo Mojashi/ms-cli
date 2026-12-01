@@ -1,6 +1,7 @@
 import { loadConfig, getCurrentAccountKey, type Config } from "./config.js";
 import type { ChatFileUpload } from "./sharepoint-api.js";
 import { shortId, registerIds } from "./id-map.js";
+import { markdownToHtml, htmlToText } from "./text-html.js";
 
 // --- ANSI colors ---
 const c = {
@@ -224,10 +225,10 @@ export async function chatListEntries(options: {
     if (isReaction) {
       const keyMatch = rawContent.match(/key="([^"]+)"/);
       const emoji = keyMatch ? (reactionEmoji[keyMatch[1]] ?? keyMatch[1]) : "\u{1F44D}";
-      const textPreview = stripHtml(rawContent).slice(0, 40);
+      const textPreview = oneLine(stripHtml(rawContent)).slice(0, 40);
       preview = `${c.dim}[reaction: ${emoji}]${c.reset}${textPreview ? ` on: "${textPreview}"` : ""}`;
     } else {
-      preview = stripHtml(rawContent).slice(0, 60);
+      preview = oneLine(stripHtml(rawContent)).slice(0, 60);
     }
 
     const typeColor = type.includes("Channel") ? c.blue : type.includes("Meeting") ? c.magenta : c.cyan;
@@ -331,7 +332,7 @@ function formatReaction(msg: Message): string | null {
         return emoji;
       });
       if (reactionParts.length > 0) {
-        const contentPreview = stripHtml(msg.content ?? "").slice(0, 40);
+        const contentPreview = oneLine(stripHtml(msg.content ?? "")).slice(0, 40);
         const preview = contentPreview ? ` on: "${contentPreview}${contentPreview.length >= 40 ? "..." : ""}"` : "";
         return `${c.dim}[reaction: ${reactionParts.join(" ")}]${c.reset}${preview}`;
       }
@@ -518,31 +519,17 @@ export async function chatSend(
 
   await apiPost(
     `/users/ME/conversations/${encodeURIComponent(target)}/messages`,
-    files.length === 0
-      ? { content: message, messagetype: "Text", contenttype: "text", clientmessageid: clientMessageId }
-      : {
-          content: messageHtml(message),
-          messagetype: "RichText/Html",
-          contenttype: "text",
-          clientmessageid: clientMessageId,
-          properties: { files: JSON.stringify(files.map(fileCard)), importance: "" },
-        }
+    {
+      // "Text" で送ると Teams は改行を潰して表示するので、常に Markdown を HTML にして送る
+      content: markdownToHtml(message),
+      messagetype: "RichText/Html",
+      contenttype: "text",
+      clientmessageid: clientMessageId,
+      ...(files.length > 0 && { properties: { files: JSON.stringify(files.map(fileCard)), importance: "" } }),
+    }
   );
 
   console.log(options.replyTo ? "Reply sent." : "Message sent.");
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-/** 改行を段落と <br> にする（添付つきは HTML で送るため） */
-function messageHtml(message: string): string {
-  if (message === "") return "";
-  return message
-    .split(/\n{2,}/)
-    .map((para) => `<p>${para.split("\n").map(escapeHtml).join("<br>")}</p>`)
-    .join("");
 }
 
 /** Teams のファイルカード（Web 版が送る properties.files の 1 要素と同じ形） */
@@ -674,17 +661,13 @@ export async function chatThread(
 
 // --- Helpers ---
 
+/** 一覧のプレビュー用に、改行と字下げを空白 1 つにする */
+function oneLine(text: string): string {
+  return text.replace(/\s*\n\s*/g, " ");
+}
+
 function stripHtml(html: string): string {
-  return html
-    .replace(/<[^>]*>/g, "")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  return htmlToText(html);
 }
 
 function formatTime(iso: string): string {
