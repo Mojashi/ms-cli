@@ -78,6 +78,7 @@ ms-cli chat list                 # チャット一覧
 ms-cli chat list -u              # 未読のみ
 ms-cli chat read <id>            # メッセージ閲覧
 ms-cli chat send <id> "Hello"    # メッセージ送信 (Touch ID)
+ms-cli chat send <id> "Hi" --attach a.mp4 -r <rootMsgId>  # 添付・スレッド返信
 
 # メール
 ms-cli mail list                 # 受信トレイ

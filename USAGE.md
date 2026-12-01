@@ -88,6 +88,8 @@ Teams の検索ボックスと同じ Substrate 検索 API を使う（Graph の 
 ### メッセージ送信
 ```bash
 ms-cli chat send <conversation-id> "メッセージ本文"
+ms-cli chat send <conversation-id> "本文" --attach a.mp4 b.pdf   # 添付（自分の OneDrive の Microsoft Teams Chat Files に置き、組織内で共有。ファイルカードで表示）
+ms-cli chat send <channel-conv-id> "本文" -r <親メッセージID>        # チャネルのスレッドへ返信
 ```
 
 ### 既読にする

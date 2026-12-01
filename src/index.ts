@@ -1,9 +1,10 @@
 import { program } from "commander";
+import { existsSync } from "fs";
 import { tokenStatus, refresh, isTokenValid, tryRefresh, webViewLogin, authList, authUse, authRemove, syncTenants } from "./auth.js";
 import { listAccounts } from "./config.js";
 import { chatList, chatRead, chatSend, chatMarkRead, chatThread, chatListEntries, printChatEntries, type ChatEntry } from "./api.js";
 import { mailList, mailRead, mailSearch, mailDraft, mailSend, mailCompose, mailReply, mailOpen, mailAttachments, calendarList, calendarRead, calendarToday, calendarSchedule, calendarFindSlot } from "./outlook-api.js";
-import { spSites, spDrives, spFiles, spDownload, spSearch, spRecent, spOpen, spUpload, spConvert, spDelete, spUploadConvert, spMkdir, spShare } from "./sharepoint-api.js";
+import { spSites, spDrives, spFiles, spDownload, spSearch, spRecent, spOpen, spUpload, spConvert, spDelete, spUploadConvert, spMkdir, spShare, uploadChatFile } from "./sharepoint-api.js";
 import { chatSearch } from "./teams-search.js";
 import { formsList, formsRead, formsResponses, formsGroup } from "./forms-api.js";
 import { requireTouchId } from "./touchid.js";
@@ -245,10 +246,24 @@ chat
 chat
   .command("send <id> <message>")
   .description("Send a message to a conversation (requires Touch ID)")
-  .action(async (id: string, message: string) => {
+  .option("-r, --reply-to <messageId>", "Reply in a channel thread (the thread's root message id)")
+  .option("--attach <files...>", "Attach files (uploaded to your OneDrive \"Microsoft Teams Chat Files\", shared within the organization)")
+  .action(async (id: string, message: string, opts: { replyTo?: string; attach?: string[] }) => {
+    const attach = opts.attach ?? [];
+    for (const path of attach) {
+      if (!existsSync(path)) {
+        console.error(`File not found: ${path}`);
+        process.exit(1);
+      }
+    }
     requireTouchId("ms-cli: Teams メッセージ送信");
     await ensureToken();
-    await chatSend(id, message);
+    const files = [];
+    for (const path of attach) files.push(await uploadChatFile(path));
+    await chatSend(id, message, {
+      replyTo: opts.replyTo ? resolveId(opts.replyTo) : undefined,
+      files,
+    });
   });
 
 chat

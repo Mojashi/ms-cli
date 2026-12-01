@@ -1,4 +1,5 @@
 import { loadConfig, getCurrentAccountKey, type Config } from "./config.js";
+import type { ChatFileUpload } from "./sharepoint-api.js";
 import { shortId, registerIds } from "./id-map.js";
 
 // --- ANSI colors ---
@@ -473,23 +474,84 @@ export async function chatRead(
 
 // --- Chat Send ---
 
+export type ChatSendOptions = {
+  /** チャネルのスレッドの親メッセージ ID。付けるとそのスレッドへの返信になる */
+  replyTo?: string;
+  /** 自分の OneDrive に上げ済みのファイル（`uploadChatFile`）。ファイルカードとして付ける */
+  files?: ChatFileUpload[];
+};
+
 export async function chatSend(
   conversationId: string,
-  message: string
+  message: string,
+  options: ChatSendOptions = {}
 ): Promise<void> {
-  const clientMessageId = Date.now().toString() + Math.random().toString(36).slice(2, 8);
+  // 数字だけの文字列でないと弾く会話がある（自分用メモ 48:notes など）
+  const clientMessageId = `${Date.now()}${Math.floor(Math.random() * 1e6).toString().padStart(6, "0")}`;
+  // チャネルのスレッドへの返信は「会話 ID;messageid=親」宛てに投げる（Teams の Web 版と同じ）
+  const target = options.replyTo
+    ? `${conversationId};messageid=${options.replyTo}`
+    : conversationId;
+  const files = options.files ?? [];
 
   await apiPost(
-    `/users/ME/conversations/${encodeURIComponent(conversationId)}/messages`,
-    {
-      content: message,
-      messagetype: "Text",
-      contenttype: "text",
-      clientmessageid: clientMessageId,
-    }
+    `/users/ME/conversations/${encodeURIComponent(target)}/messages`,
+    files.length === 0
+      ? { content: message, messagetype: "Text", contenttype: "text", clientmessageid: clientMessageId }
+      : {
+          content: messageHtml(message),
+          messagetype: "RichText/Html",
+          contenttype: "text",
+          clientmessageid: clientMessageId,
+          properties: { files: JSON.stringify(files.map(fileCard)), importance: "" },
+        }
   );
 
-  console.log("Message sent.");
+  console.log(options.replyTo ? "Reply sent." : "Message sent.");
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** 改行を段落と <br> にする（添付つきは HTML で送るため） */
+function messageHtml(message: string): string {
+  if (message === "") return "";
+  return message
+    .split(/\n{2,}/)
+    .map((para) => `<p>${para.split("\n").map(escapeHtml).join("<br>")}</p>`)
+    .join("");
+}
+
+/** Teams のファイルカード（Web 版が送る properties.files の 1 要素と同じ形） */
+function fileCard(file: ChatFileUpload): Record<string, unknown> {
+  const ext = file.fileName.includes(".") ? file.fileName.split(".").pop()?.toLowerCase() ?? "" : "";
+  return {
+    "@type": "http://schema.skype.com/File",
+    version: 2,
+    id: file.uniqueId,
+    baseUrl: file.siteUrl,
+    type: ext,
+    title: file.fileName,
+    state: "active",
+    objectUrl: file.objectUrl,
+    providerData: "",
+    itemid: file.uniqueId,
+    fileName: file.fileName,
+    fileType: ext,
+    fileInfo: {
+      itemId: null,
+      fileUrl: file.objectUrl,
+      siteUrl: file.siteUrl,
+      serverRelativeUrl: "",
+      shareUrl: file.shareUrl,
+      shareId: null,
+    },
+    botFileProperties: {},
+    permissionScope: "users",
+    filePreview: {},
+    fileChicletState: { serviceName: "p2p", state: "active" },
+  };
 }
 
 // --- Mark as Read ---

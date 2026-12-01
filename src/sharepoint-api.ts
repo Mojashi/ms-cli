@@ -463,109 +463,168 @@ export async function spOpen(
 
 const SMALL_FILE_LIMIT = 4 * 1024 * 1024; // 4 MB
 
+/**
+ * 1 ファイルを drive に置く。`driveBase` は `/drives/{id}` か `/me/drive`。
+ * 4MB 以下は 1 回の PUT、超えたら upload session で 10MB ずつ送る。進み具合は stderr へ。
+ */
+async function uploadToDrive(driveBase: string, remotePath: string, localPath: string): Promise<DriveItem> {
+  const fileName = basename(localPath);
+  const fileSize = statSync(localPath).size;
+  const fileData = readFileSync(localPath);
+  const token = await ensureGraphToken();
+
+  if (fileSize <= SMALL_FILE_LIMIT) {
+    console.error(`Uploading ${c.bold}${fileName}${c.reset} (${formatSize(fileSize)})...`);
+    const res = await graphFetch(`${driveBase}/root:/${encPath(remotePath)}:/content`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
+      body: fileData,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Upload failed (${res.status}): ${text.slice(0, 300)}`);
+    }
+    return (await res.json()) as DriveItem;
+  }
+
+  console.error(`Uploading ${c.bold}${fileName}${c.reset} (${formatSize(fileSize)}) via upload session...`);
+  const sessionRes = await graphFetch(`${driveBase}/root:/${encPath(remotePath)}:/createUploadSession`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!sessionRes.ok) {
+    const text = await sessionRes.text();
+    throw new Error(`Create upload session failed (${sessionRes.status}): ${text.slice(0, 300)}`);
+  }
+  const session = (await sessionRes.json()) as { uploadUrl: string };
+  return uploadChunks(session.uploadUrl, localPath);
+}
+
+/** upload session の URL へ 10MB ずつ送り、最後の応答の DriveItem を返す */
+async function uploadChunks(uploadUrl: string, localPath: string): Promise<DriveItem> {
+  const fileSize = statSync(localPath).size;
+  const fileData = readFileSync(localPath);
+  const chunkSize = 10 * 1024 * 1024; // 10 MB chunks
+  let offset = 0;
+  let item: DriveItem | undefined;
+  while (offset < fileSize) {
+    const end = Math.min(offset + chunkSize, fileSize);
+    const chunk = fileData.subarray(offset, end);
+    const contentRange = `bytes ${offset}-${end - 1}/${fileSize}`;
+    const chunkRes = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Length": chunk.length.toString(), "Content-Range": contentRange },
+      body: chunk,
+    });
+    if (!chunkRes.ok) {
+      const text = await chunkRes.text();
+      throw new Error(`Chunk upload failed at ${contentRange} (${chunkRes.status}): ${text.slice(0, 300)}`);
+    }
+    offset = end;
+    console.error(`  ${c.dim}${Math.round((offset / fileSize) * 100)}%${c.reset}`);
+    if (chunkRes.status === 200 || chunkRes.status === 201) {
+      item = (await chunkRes.json()) as DriveItem;
+    }
+  }
+  if (!item) throw new Error("Upload finished without a drive item in the response");
+  return item;
+}
+
 export async function spUpload(
   driveId: string,
   localPath: string,
   options: { remotePath?: string; share?: boolean; shareScope?: string }
 ): Promise<void> {
-  const fileName = basename(localPath);
-  const remoteName = options.remotePath ?? fileName;
-  const fileSize = statSync(localPath).size;
-  const fileData = readFileSync(localPath);
+  const remoteName = options.remotePath ?? basename(localPath);
+  const item = await uploadToDrive(`/drives/${encodeURIComponent(driveId)}`, remoteName, localPath);
+  console.log(`${c.green}Uploaded:${c.reset} ${item.name}`);
+  console.log(`  ${c.dim}id: ${item.id}${c.reset}`);
+  console.log(`  ${c.dim}url: ${item.webUrl}${c.reset}`);
 
+  // --share: アップロード後に共有リンクを生成して表示
+  if (options.share) {
+    const link = await createShareLink(driveId, item.id, "view", options.shareScope ?? "organization");
+    console.log(`${c.green}Share link:${c.reset} ${link}`);
+  }
+}
+
+/** Teams のチャットに添付するファイル（自分の OneDrive に置いたもの）。ファイルカードに要る値だけ */
+export type ChatFileUpload = {
+  fileName: string;
+  /** ファイルの実体の URL（デコード済み。Teams の objectUrl） */
+  objectUrl: string;
+  /** OneDrive のサイトの URL（末尾 /。Teams の baseUrl） */
+  siteUrl: string;
+  /** SharePoint のリスト項目の一意 ID（GUID。Teams のファイルカードの id） */
+  uniqueId: string;
+  /** 組織内の人が開ける閲覧リンク */
+  shareUrl: string;
+};
+
+/** Teams がチャットのファイルを置くのと同じ、自分の OneDrive の「Microsoft Teams Chat Files」 */
+const TEAMS_CHAT_FILES_FOLDER = "Microsoft Teams Chat Files";
+
+/**
+ * Teams のチャットに添付するファイルを自分の OneDrive に上げ、組織内の閲覧リンクを作る。
+ * 同じ名前があれば上書きせず、Graph に別名を付けさせる。
+ */
+export async function uploadChatFile(localPath: string): Promise<ChatFileUpload> {
+  const name = basename(localPath);
   const token = await ensureGraphToken();
-  let uploaded: DriveItem | undefined;
+  const uploaded = await uploadToDriveRenaming(`${TEAMS_CHAT_FILES_FOLDER}/${name}`, localPath, token);
+  const res = await graphFetch(
+    `/me/drive/items/${encodeURIComponent(uploaded.id)}?$select=id,name,webUrl,sharepointIds,parentReference`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (!res.ok) throw new Error(`Graph API error ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const item = (await res.json()) as DriveItem & {
+    sharepointIds?: { listItemUniqueId?: string; siteUrl?: string };
+    parentReference?: { driveId?: string };
+  };
+  const uniqueId = item.sharepointIds?.listItemUniqueId;
+  const siteUrl = item.sharepointIds?.siteUrl;
+  const driveId = item.parentReference?.driveId;
+  if (!uniqueId || !siteUrl || !driveId) {
+    throw new Error("アップロードしたファイルの SharePoint 情報が取れませんでした");
+  }
+  const shareUrl = await createShareLink(driveId, item.id, "view", "organization");
+  return {
+    fileName: item.name,
+    objectUrl: `${siteUrl}/Documents/${TEAMS_CHAT_FILES_FOLDER}/${item.name}`,
+    siteUrl: `${siteUrl}/`,
+    uniqueId: uniqueId.toUpperCase(),
+    shareUrl,
+  };
+}
 
-  if (fileSize <= SMALL_FILE_LIMIT) {
-    // Simple upload for small files
-    console.log(`Uploading ${c.bold}${fileName}${c.reset} (${formatSize(fileSize)})...`);
-    const res = await graphFetch(
-      `/drives/${encodeURIComponent(driveId)}/root:/${encPath(remoteName)}:/content`,
-      {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/octet-stream",
-        },
-        body: fileData,
-      }
-    );
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`Upload failed (${res.status}): ${text.slice(0, 300)}`);
-    }
-    const item = (await res.json()) as DriveItem;
-    uploaded = item;
-    console.log(`${c.green}Uploaded:${c.reset} ${item.name}`);
-    console.log(`  ${c.dim}id: ${item.id}${c.reset}`);
-    console.log(`  ${c.dim}url: ${item.webUrl}${c.reset}`);
-  } else {
-    // Upload session for large files
-    console.log(`Uploading ${c.bold}${fileName}${c.reset} (${formatSize(fileSize)}) via upload session...`);
-    const sessionRes = await graphFetch(
-      `/drives/${encodeURIComponent(driveId)}/root:/${encPath(remoteName)}:/createUploadSession`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({}),
-      }
-    );
+/** 既存のファイルを上書きしない（同名なら Graph が "name 1.ext" 等に改名する） */
+async function uploadToDriveRenaming(remotePath: string, localPath: string, token: string): Promise<DriveItem> {
+  const fileSize = statSync(localPath).size;
+  if (fileSize > SMALL_FILE_LIMIT) {
+    // upload session は作るときに conflictBehavior を指定する
+    const sessionRes = await graphFetch(`/me/drive/root:/${encPath(remotePath)}:/createUploadSession`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": "rename" } }),
+    });
     if (!sessionRes.ok) {
       const text = await sessionRes.text();
       throw new Error(`Create upload session failed (${sessionRes.status}): ${text.slice(0, 300)}`);
     }
     const session = (await sessionRes.json()) as { uploadUrl: string };
-
-    const chunkSize = 10 * 1024 * 1024; // 10 MB chunks
-    let offset = 0;
-    let item: DriveItem | undefined;
-
-    while (offset < fileSize) {
-      const end = Math.min(offset + chunkSize, fileSize);
-      const chunk = fileData.subarray(offset, end);
-      const contentRange = `bytes ${offset}-${end - 1}/${fileSize}`;
-
-      const chunkRes = await fetch(session.uploadUrl, {
-        method: "PUT",
-        headers: {
-          "Content-Length": chunk.length.toString(),
-          "Content-Range": contentRange,
-        },
-        body: chunk,
-      });
-
-      if (!chunkRes.ok) {
-        const text = await chunkRes.text();
-        throw new Error(`Chunk upload failed at ${contentRange} (${chunkRes.status}): ${text.slice(0, 300)}`);
-      }
-
-      offset = end;
-      const pct = Math.round((offset / fileSize) * 100);
-      console.log(`  ${c.dim}${pct}%${c.reset}`);
-
-      if (chunkRes.status === 200 || chunkRes.status === 201) {
-        item = (await chunkRes.json()) as DriveItem;
-      }
-    }
-
-    if (item) {
-      uploaded = item;
-      console.log(`${c.green}Uploaded:${c.reset} ${item.name}`);
-      console.log(`  ${c.dim}id: ${item.id}${c.reset}`);
-      console.log(`  ${c.dim}url: ${item.webUrl}${c.reset}`);
-    } else {
-      console.log(`${c.green}Upload complete.${c.reset}`);
-    }
+    return uploadChunks(session.uploadUrl, localPath);
   }
-
-  // --share: アップロード後に共有リンクを生成して表示
-  if (options.share && uploaded) {
-    const link = await createShareLink(driveId, uploaded.id, "view", options.shareScope ?? "organization");
-    console.log(`${c.green}Share link:${c.reset} ${link}`);
-  }
+  const res = await graphFetch(
+    `/me/drive/root:/${encPath(remotePath)}:/content?@microsoft.graph.conflictBehavior=rename`,
+    {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
+      body: readFileSync(localPath),
+    }
+  );
+  if (!res.ok) throw new Error(`Upload failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+  return (await res.json()) as DriveItem;
 }
 
 // --- Folder create / Share link ---
