@@ -162,14 +162,14 @@ ms-cli mail compose --to user@example.com --cc cc@example.com -s "件名" -b "�
 
 下書きを経由せず直接送信する。
 
-### Touch ID 認証
+### 送信確認と認証
 
-以下の送信系コマンドは実行時に **Touch ID (指紋認証)** が必須:
+以下の送信系コマンドは、認証ダイアログに中身（宛先・件名・添付・本文の先頭 240 字）を出したうえで **macOS の認証（パスワード・Touch ID・Apple Watch）** を求める:
 - `ms-cli mail send` (下書き送信)
 - `ms-cli mail compose` (即送信)
 - `ms-cli chat send` (Teams メッセージ送信)
 
-Claude Code 経由で実行された場合もTouch IDダイアログが表示され、ユーザーが指紋で承認しない限り送信されない。
+Claude Code 経由で実行された場合も同じ認証ダイアログが出て、ユーザーが中身を見て承認しない限り送信されない。キャンセル・5 分放置はいずれも送信しない。
 
 ## 予定表 (カレンダー)
 

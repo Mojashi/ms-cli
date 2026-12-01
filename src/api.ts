@@ -474,6 +474,28 @@ export async function chatRead(
 
 // --- Chat Send ---
 
+/**
+ * 送信前の確認に出す会話の名前。トピックがあればそれ、無ければ最近の発言者を並べる。
+ * 名前が取れなくても送信は止めない（ID をそのまま出す）。
+ */
+export async function chatLabel(conversationId: string): Promise<string> {
+  if (conversationId === "48:notes") return "自分用メモ";
+  try {
+    const conv = (await apiGet(
+      `/users/ME/conversations/${encodeURIComponent(conversationId)}?view=msnp24Equivalent`
+    )) as Conversation;
+    const topic = conv.threadProperties?.topic;
+    if (topic) return topic;
+    const recent = (await apiGet(
+      `/users/ME/conversations/${encodeURIComponent(conversationId)}/messages?view=msnp24Equivalent&pageSize=20`
+    )) as MessagesResponse;
+    const senders = [...new Set(recent.messages.map((m) => m.imdisplayname).filter((n): n is string => !!n))];
+    if (senders.length > 0) return senders.slice(0, 4).join(", ") + (senders.length > 4 ? " ほか" : "");
+  } catch { }
+  return conversationId;
+}
+
+
 export type ChatSendOptions = {
   /** チャネルのスレッドの親メッセージ ID。付けるとそのスレッドへの返信になる */
   replyTo?: string;

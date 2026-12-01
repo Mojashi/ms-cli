@@ -1,13 +1,14 @@
 import { program } from "commander";
 import { existsSync } from "fs";
+import { basename } from "path";
 import { tokenStatus, refresh, isTokenValid, tryRefresh, webViewLogin, authList, authUse, authRemove, syncTenants } from "./auth.js";
 import { listAccounts } from "./config.js";
-import { chatList, chatRead, chatSend, chatMarkRead, chatThread, chatListEntries, printChatEntries, type ChatEntry } from "./api.js";
-import { mailList, mailRead, mailSearch, mailDraft, mailSend, mailCompose, mailReply, mailOpen, mailAttachments, calendarList, calendarRead, calendarToday, calendarSchedule, calendarFindSlot } from "./outlook-api.js";
+import { chatList, chatRead, chatSend, chatMarkRead, chatThread, chatLabel, chatListEntries, printChatEntries, type ChatEntry } from "./api.js";
+import { mailList, mailRead, mailSearch, mailDraft, mailSend, draftOutgoing, mailCompose, mailReply, mailOpen, mailAttachments, calendarList, calendarRead, calendarToday, calendarSchedule, calendarFindSlot } from "./outlook-api.js";
 import { spSites, spDrives, spFiles, spDownload, spSearch, spRecent, spOpen, spUpload, spConvert, spDelete, spUploadConvert, spMkdir, spShare, uploadChatFile } from "./sharepoint-api.js";
 import { chatSearch } from "./teams-search.js";
 import { formsList, formsRead, formsResponses, formsGroup } from "./forms-api.js";
-import { requireTouchId } from "./touchid.js";
+import { confirmOutgoing } from "./touchid.js";
 import { resolveId } from "./id-map.js";
 
 // Surface expected errors (e.g. unknown account) as clean messages, not stack traces.
@@ -245,7 +246,7 @@ chat
 
 chat
   .command("send <id> <message>")
-  .description("Send a message to a conversation (requires Touch ID)")
+  .description("Send a message to a conversation (shows a preview, then asks for macOS authentication)")
   .option("-r, --reply-to <messageId>", "Reply in a channel thread (the thread's root message id)")
   .option("--attach <files...>", "Attach files (uploaded to your OneDrive \"Microsoft Teams Chat Files\", shared within the organization)")
   .action(async (id: string, message: string, opts: { replyTo?: string; attach?: string[] }) => {
@@ -256,8 +257,14 @@ chat
         process.exit(1);
       }
     }
-    requireTouchId("ms-cli: Teams メッセージ送信");
     await ensureToken();
+    confirmOutgoing({
+      action: opts.replyTo ? "Teams スレッドへ返信" : "Teams メッセージ送信",
+      kind: "chat",
+      to: await chatLabel(id),
+      body: message,
+      attachments: attach.map((p) => basename(p)),
+    });
     const files = [];
     for (const path of attach) files.push(await uploadChatFile(path));
     await chatSend(id, message, {
@@ -353,10 +360,11 @@ mail
 
 mail
   .command("send <id>")
-  .description("Send a draft email by message ID (requires Touch ID)")
+  .description("Send a draft email by message ID (shows a preview, then asks for macOS authentication)")
   .action(async (id: string) => {
-    requireTouchId("ms-cli: メール送信");
-    await mailSend(resolveId(id));
+    const messageId = resolveId(id);
+    confirmOutgoing({ action: "メール送信", kind: "mail", ...(await draftOutgoing(messageId)) });
+    await mailSend(messageId);
   });
 
 mail
@@ -387,7 +395,7 @@ mail
 
 mail
   .command("compose")
-  .description("Compose and send an email immediately (requires Touch ID)")
+  .description("Compose and send an email immediately (shows a preview, then asks for macOS authentication)")
   .requiredOption("--to <addrs...>", "Recipients")
   .requiredOption("-s, --subject <subject>", "Subject")
   .requiredOption("-b, --body <body>", "Body text")
@@ -395,7 +403,13 @@ mail
   .option("--html", "Body is HTML")
   .option("--importance <level>", "Normal, Low, or High")
   .action(async (opts) => {
-    requireTouchId("ms-cli: メール作成・送信");
+    confirmOutgoing({
+      action: "メール作成・送信",
+      kind: "mail",
+      to: opts.to.join(", ") + (opts.cc?.length ? ` (Cc: ${opts.cc.join(", ")})` : ""),
+      subject: opts.subject,
+      body: opts.body,
+    });
     await mailCompose({
       to: opts.to,
       subject: opts.subject,

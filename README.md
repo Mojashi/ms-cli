@@ -9,7 +9,7 @@ Microsoft Teams チャット・Outlook メール・カレンダーをターミ�
 - **カレンダー** — 今日の予定・一覧・詳細・複数ユーザーのスケジュール表示・空きスロット検索
 - **SharePoint / OneDrive** — サイト・ファイルの検索、ダウンロード、アップロード
 - **Microsoft Forms** — フォーム、質問、回答の参照
-- **Touch ID** — 送信系操作は指紋認証が必須（Claude Code 経由でも安全）
+- **送信確認** — 送信系操作は中身のプレビューを見せたうえで macOS の認証が必須（Claude Code 経由でも安全）
 
 ## インストール
 
@@ -77,7 +77,7 @@ ms-cli auth remove <ref> # アカウントを削除
 ms-cli chat list                 # チャット一覧
 ms-cli chat list -u              # 未読のみ
 ms-cli chat read <id>            # メッセージ閲覧
-ms-cli chat send <id> "Hello"    # メッセージ送信 (Touch ID)
+ms-cli chat send <id> "Hello"    # メッセージ送信 (プレビュー＋認証)
 ms-cli chat send <id> "Hi" --attach a.mp4 -r <rootMsgId>  # 添付・スレッド返信
 
 # メール
@@ -86,7 +86,7 @@ ms-cli mail list -u              # 未読のみ
 ms-cli mail read <id>            # メール本文
 ms-cli mail search "keyword"     # 検索
 ms-cli mail draft --to user@example.com -s "件名" -b "本文"
-ms-cli mail send <id>            # 下書き送信 (Touch ID)
+ms-cli mail send <id>            # 下書き送信 (プレビュー＋認証)
 
 # カレンダー
 ms-cli cal today                 # 今日の予定
@@ -107,7 +107,7 @@ ms-cli cal find-slot user1@example.com --duration 30
 「今日の予定教えて」           → ms-cli cal today
 ```
 
-送信系コマンドは Touch ID が必須のため、Claude Code が勝手にメッセージを送信することはありません。
+送信系コマンドは中身を見せたうえで macOS の認証が必須のため、Claude Code が勝手にメッセージを送信することはありません。
 
 ## 設定ファイル
 

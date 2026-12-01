@@ -5,6 +5,7 @@ import { loadConfig, saveConfig } from "./config.js";
 import { shortId, registerIds } from "./id-map.js";
 import { ensureGraphToken } from "./sharepoint-api.js";
 import { printAccountHeader } from "./api.js";
+import type { Outgoing } from "./touchid.js";
 
 const TEAMS_CLIENT_ID = "1fec8e78-bce4-4aaf-ab1b-5451cc387264"; // Microsoft Teams native client
 const OUTLOOK_BASE = "https://outlook.office.com/api/v2.0/me";
@@ -160,6 +161,8 @@ interface ODataResponse<T> {
   "@odata.nextLink"?: string;
 }
 
+type MailRecipient = { EmailAddress: { Name: string; Address: string } };
+
 interface MailMessage {
   Id: string;
   Subject: string;
@@ -170,7 +173,8 @@ interface MailMessage {
   BodyPreview?: string;
   HasAttachments?: boolean;
   Importance?: string;
-  ToRecipients?: Array<{ EmailAddress: { Name: string; Address: string } }>;
+  ToRecipients?: MailRecipient[];
+  CcRecipients?: MailRecipient[];
   Body?: { ContentType: string; Content: string };
 }
 
@@ -512,6 +516,26 @@ export async function mailDraft(options: {
 }
 
 // --- Mail Send ---
+
+/** 送信前の確認に出す下書きの中身 */
+export async function draftOutgoing(messageId: string): Promise<Omit<Outgoing, "action" | "kind">> {
+  const data = (await outlookGet(
+    `/messages/${messageId}?$select=Subject,ToRecipients,CcRecipients,Body,HasAttachments`
+  )) as MailMessage;
+  const names = (rs?: MailRecipient[]) => (rs ?? []).map((r) => r.EmailAddress?.Address ?? r.EmailAddress?.Name).join(", ");
+  const cc = names(data.CcRecipients);
+  const body = data.Body
+    ? data.Body.ContentType === "HTML" ? stripHtml(data.Body.Content) : data.Body.Content
+    : "";
+  return {
+    to: names(data.ToRecipients) + (cc ? ` (Cc: ${cc})` : ""),
+    subject: data.Subject,
+    body,
+    attachments: data.HasAttachments
+      ? (await listAttachments(messageId)).filter((a) => !a.IsInline).map((a) => a.Name)
+      : [],
+  };
+}
 
 export async function mailSend(messageId: string): Promise<void> {
   await outlookPost(`/messages/${messageId}/send`);
