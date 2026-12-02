@@ -8,6 +8,7 @@ import { chatList, chatRead, chatSend, chatMarkRead, chatThread, chatLabel, chat
 import { mailList, mailRead, mailSearch, mailDraft, mailSend, draftOutgoing, mailCompose, mailReply, mailOpen, mailAttachments, calendarList, calendarRead, calendarToday, calendarSchedule, calendarFindSlot } from "./outlook-api.js";
 import { spSites, spDrives, spFiles, spDownload, spSearch, spRecent, spOpen, spUpload, spConvert, spDelete, spUploadConvert, spMkdir, spShare, uploadChatFile } from "./sharepoint-api.js";
 import { chatSearch } from "./teams-search.js";
+import { chatDownload, validateDownloadArgs } from "./chat-media.js";
 import { formsList, formsRead, formsResponses, formsGroup } from "./forms-api.js";
 import { confirmOutgoing } from "./touchid.js";
 import { resolveId } from "./id-map.js";
@@ -291,6 +292,34 @@ chat
     await firstAccount(opts.account, async () => {
       await ensureToken();
       await chatThread(conversationId, resolveId(messageId), { limit: parseInt(opts.limit), json: opts.json });
+    });
+  });
+
+chat
+  .command("download <target> [messageId]")
+  .description("Download images from a Teams chat (AMS URL, object ID, or conversation + message ID)")
+  .option("-o, --output <path>", "Output file path (single image) or directory")
+  .option("--out-dir <dir>", "Output directory (default: current dir)")
+  .option("-l, --list", "List AMS images without downloading (for a conversation or message)")
+  .option("--view <view>", "AMS image view (default: imgo; e.g. imgpsh_fullsize_anim, img_small)")
+  .option("-n, --limit <n>", "Max messages to scan when searching a conversation", "200")
+  .option("--json", "Output JSON")
+  .option("-a, --account <ref>", "Limit to one account (default: search all tenants)")
+  .action(async (target: string, messageId: string | undefined, opts) => {
+    const limit = parseInt(opts.limit, 10);
+    const downloadOpts = {
+      output: opts.output,
+      outDir: opts.outDir,
+      list: opts.list,
+      view: opts.view,
+      limit,
+      json: opts.json,
+    };
+    // Validate target/options before fanning across accounts so invalid inputs fail fast.
+    validateDownloadArgs(target, messageId, downloadOpts);
+    await firstAccount(opts.account, async () => {
+      await ensureToken();
+      await chatDownload(target, messageId, downloadOpts);
     });
   });
 

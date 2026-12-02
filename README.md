@@ -77,6 +77,7 @@ ms-cli auth remove <ref> # アカウントを削除
 ms-cli chat list                 # チャット一覧
 ms-cli chat list -u              # 未読のみ
 ms-cli chat read <id>            # メッセージ閲覧
+ms-cli chat download <url|id>    # チャット内画像のダウンロード
 ms-cli chat send <id> "Hello"    # メッセージ送信 (プレビュー＋認証)
 ms-cli chat send <id> "Hi" --attach a.mp4 -r <rootMsgId>  # 添付・スレッド返信
 
