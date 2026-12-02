@@ -6,7 +6,9 @@
     "ms-cli": "./bin/ms-cli.mjs"
   },
   "scripts": {
-    "cli": "tsx src/index.ts"
+    "cli": "tsx src/index.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "commander": "^13.1.0",

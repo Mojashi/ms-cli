@@ -2,6 +2,7 @@ import { loadConfig, getCurrentAccountKey, type Config } from "./config.js";
 import type { ChatFileUpload } from "./sharepoint-api.js";
 import { shortId, registerIds } from "./id-map.js";
 import { markdownToHtml, htmlToText } from "./text-html.js";
+import { extractChatImages } from "./chat-media.js";
 
 // --- ANSI colors ---
 const c = {
@@ -274,7 +275,7 @@ export async function chatList(options: {
 
 // --- Chat Read ---
 
-interface Message {
+export interface Message {
   id: string;
   messagetype: string;
   content?: string;
@@ -374,6 +375,51 @@ interface MessagesResponse {
   messages: Message[];
 }
 
+export async function fetchChatMessages(
+  conversationId: string,
+  limit = 200
+): Promise<Message[]> {
+  const data = (await apiGet(
+    `/users/ME/conversations/${encodeURIComponent(conversationId)}/messages?view=msnp24Equivalent&pageSize=${limit}`
+  )) as MessagesResponse;
+  return data.messages;
+}
+
+export async function fetchChatMessage(
+  conversationId: string,
+  messageId: string,
+  limit = 200
+): Promise<Message | null> {
+  const cfg = loadConfig();
+  if (!cfg.skypeToken) {
+    console.error("Not logged in. Run: ms-cli auth login");
+    process.exit(1);
+  }
+  const directUrl = `${baseUrl(cfg)}/users/ME/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}?view=msnp24Equivalent`;
+  const res = await fetch(directUrl, { headers: headers(cfg) });
+  if (res.ok) {
+    return (await res.json()) as Message;
+  }
+  if (res.status !== 404) {
+    const text = await res.text();
+    throw new Error(`API error ${res.status}: ${text.slice(0, 300)}`);
+  }
+
+  // Fallback to scanning recent messages (e.g. if direct message endpoint returns 404)
+  const messages = await fetchChatMessages(conversationId, limit);
+  return messages.find((m) => m.id === messageId) ?? null;
+}
+
+function formatMessageBody(msg: Message): string {
+  const content = stripHtml(msg.content ?? "");
+  const images = extractChatImages(msg);
+  if (images.length === 0) return content;
+  const imageTags = images.map(
+    (img) => `${c.magenta}[image: ${img.objectId ?? img.url}]${c.reset}`
+  );
+  return [content, ...imageTags].filter(Boolean).join(" ");
+}
+
 export async function chatRead(
   conversationId: string,
   options: { limit?: number; json?: boolean }
@@ -406,8 +452,8 @@ export async function chatRead(
   const messages = [...data.messages].reverse();
 
   // Register message IDs for short ID resolution
-  const rootIds = messages.filter((m) => !m.rootMessageId || m.rootMessageId === m.id).map((m) => m.id);
-  if (rootIds.length > 0) registerIds(rootIds);
+  const allIds = messages.map((m) => m.id).filter(Boolean);
+  if (allIds.length > 0) registerIds(allIds);
 
   // Count replies per rootMessageId for thread info
   const threadCounts = new Map<string, number>();
@@ -444,7 +490,7 @@ export async function chatRead(
 
     const sender = msg.imdisplayname ?? extractUserId(msg.from) ?? "system";
     const time = formatTime(msg.originalarrivaltime ?? "");
-    const content = stripHtml(msg.content ?? "");
+    const content = formatMessageBody(msg);
     let isNew = false;
     try { isNew = BigInt(msg.id) > myHorizon; } catch { }
 
@@ -618,6 +664,7 @@ export async function chatThread(
   const sorted = [...thread].sort((a, b) => {
     try { return Number(BigInt(a.id) - BigInt(b.id)); } catch { return 0; }
   });
+  registerIds(sorted.map((m) => m.id));
 
   // First message is the root — show its subject if available
   const root = sorted[0];
@@ -646,7 +693,7 @@ export async function chatThread(
 
     const sender = msg.imdisplayname ?? extractUserId(msg.from) ?? "system";
     const time = formatTime(msg.originalarrivaltime ?? "");
-    const content = stripHtml(msg.content ?? "");
+    const content = formatMessageBody(msg);
     const isRoot = msg.id === rootMessageId;
     const indent = isRoot ? "" : "  ";
 

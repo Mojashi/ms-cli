@@ -72,7 +72,17 @@ ms-cli chat read <conversation-id> -n 50    # 50件
 ms-cli chat read <conversation-id> --json   # JSON出力
 ```
 
-未読メッセージには `[NEW]` タグが表示される。
+未読メッセージには `[NEW]` タグ、画像付きメッセージには `[image: <object-id>]` タグが表示される。
+
+### 画像ダウンロード
+```bash
+ms-cli chat download "https://jp-prod.asyncgw.teams.microsoft.com/v1/objects/.../views/imgo" -o image.jpg
+ms-cli chat download <object-id> --out-dir ./images
+ms-cli chat download <conversation-id> <message-id> --out-dir ./images
+ms-cli chat download <conversation-id> --list              # 会話内の画像一覧を確認
+```
+
+Teams チャット内の AMS 画像を `Authorization: skype_token <token>` 付きで取得してローカルに保存する。`<message-id>` には `chat read` や `--list` の短縮 ID も使える。`--view` で AMS ビュー（既定 `imgo`、例 `imgpsh_fullsize_anim`）を指定でき、`-a` 省略時は登録済みテナントを自動で探索する。
 
 ### メッセージ検索
 ```bash
