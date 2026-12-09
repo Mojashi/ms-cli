@@ -274,7 +274,7 @@ export async function mailRead(
   console.log(`${c.bold}To:${c.reset}      ${to}`);
   console.log(`${c.bold}Date:${c.reset}    ${formatTime(data.ReceivedDateTime)}`);
   if (data.HasAttachments) {
-    const attachments = await listAttachments(messageId);
+    const attachments = await listAttachments(message(messageId));
     const names = attachments.map((a) => a.Name).join(", ");
     console.log(`${c.bold}Attach:${c.reset}  ${c.yellow}${names}${c.reset}`);
   }
@@ -300,9 +300,21 @@ interface Attachment {
   IsInline?: boolean;
 }
 
-async function listAttachments(messageId: string): Promise<Attachment[]> {
+/** 添付を持てるもの（メール・予定）。どちらも添付の読み書きは同じ形で、REST 上の置き場所だけが違う */
+interface AttachmentHolder {
+  collection: "messages" | "events";
+  id: string;
+}
+
+const message = (id: string): AttachmentHolder => ({ collection: "messages", id });
+const event = (id: string): AttachmentHolder => ({ collection: "events", id });
+
+const attachmentsPath = (holder: AttachmentHolder): string =>
+  `/${holder.collection}/${holder.id}/attachments`;
+
+async function listAttachments(holder: AttachmentHolder): Promise<Attachment[]> {
   const data = (await outlookGet(
-    `/messages/${messageId}/attachments?$select=Id,Name,ContentType,Size,IsInline`
+    `${attachmentsPath(holder)}?$select=Id,Name,ContentType,Size,IsInline`
   )) as ODataResponse<Attachment>;
   return data.value;
 }
@@ -311,7 +323,15 @@ export async function mailAttachments(
   messageId: string,
   options: { outDir?: string; list?: boolean }
 ): Promise<void> {
-  const attachments = await listAttachments(messageId);
+  await showOrSaveAttachments(message(messageId), options);
+}
+
+/** 添付を一覧する（list）か、outDir に保存する */
+async function showOrSaveAttachments(
+  holder: AttachmentHolder,
+  options: { outDir?: string; list?: boolean }
+): Promise<void> {
+  const attachments = await listAttachments(holder);
 
   if (attachments.length === 0) {
     console.log("No attachments.");
@@ -337,7 +357,7 @@ export async function mailAttachments(
 
   for (const a of attachments) {
     const full = (await outlookGet(
-      `/messages/${messageId}/attachments/${a.Id}`
+      `${attachmentsPath(holder)}/${a.Id}`
     )) as Attachment;
 
     if (!full.ContentBytes) {
@@ -409,7 +429,7 @@ interface LocalAttachment {
   bytes: Buffer;
 }
 
-/** 下書きを作る前に全ファイルを読み込み・検証する（途中で失敗して半端な下書きを残さないため） */
+/** 添付する前に全ファイルを読み込み・検証する（途中で失敗して半端な下書き・予定を残さないため） */
 function loadLocalAttachments(paths: string[]): LocalAttachment[] {
   return paths.map((p) => {
     const full = resolve(p);
@@ -424,8 +444,8 @@ function loadLocalAttachments(paths: string[]): LocalAttachment[] {
   });
 }
 
-async function attachInline(draftId: string, a: LocalAttachment): Promise<void> {
-  await outlookPost(`/messages/${draftId}/attachments`, {
+async function attachInline(holder: AttachmentHolder, a: LocalAttachment): Promise<void> {
+  await outlookPost(attachmentsPath(holder), {
     "@odata.type": "#Microsoft.OutlookServices.FileAttachment",
     Name: a.name,
     ContentBytes: a.bytes.toString("base64"),
@@ -433,10 +453,10 @@ async function attachInline(draftId: string, a: LocalAttachment): Promise<void> 
 }
 
 /** 3MB超の添付: Graph のアップロードセッションを作り、チャンクごとに PUT する */
-async function attachViaUploadSession(draftId: string, a: LocalAttachment): Promise<void> {
+async function attachViaUploadSession(holder: AttachmentHolder, a: LocalAttachment): Promise<void> {
   const token = await ensureGraphToken();
   const res = await fetch(
-    `https://graph.microsoft.com/v1.0/me/messages/${draftId}/attachments/createUploadSession`,
+    `${GRAPH_BASE}/me${attachmentsPath(holder)}/createUploadSession`,
     {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -469,12 +489,13 @@ async function attachViaUploadSession(draftId: string, a: LocalAttachment): Prom
   }
 }
 
-async function attachToDraft(draftId: string, attachments: LocalAttachment[]): Promise<void> {
+/** ファイルを添付する。小さいものは1リクエストで、大きいものは分割して送る */
+async function attachFiles(holder: AttachmentHolder, attachments: LocalAttachment[]): Promise<void> {
   for (const a of attachments) {
     if (a.bytes.length <= MAX_INLINE_ATTACHMENT_BYTES) {
-      await attachInline(draftId, a);
+      await attachInline(holder, a);
     } else {
-      await attachViaUploadSession(draftId, a);
+      await attachViaUploadSession(holder, a);
     }
     console.log(`${c.bold}Attached:${c.reset} ${a.name} (${(a.bytes.length / 1024).toFixed(0)}KB)`);
   }
@@ -503,7 +524,7 @@ export async function mailDraft(options: {
   if (options.importance) payload.Importance = options.importance;
 
   const data = (await outlookPost("/messages", payload)) as MailMessage;
-  await attachToDraft(data.Id, attachments);
+  await attachFiles(message(data.Id), attachments);
 
   console.log(`${c.green}Draft created.${c.reset}`);
   console.log(`${c.bold}Subject:${c.reset} ${data.Subject}`);
@@ -533,7 +554,7 @@ export async function draftOutgoing(messageId: string): Promise<Omit<Outgoing, "
     subject: data.Subject,
     body,
     attachments: data.HasAttachments
-      ? (await listAttachments(messageId)).filter((a) => !a.IsInline).map((a) => a.Name)
+      ? (await listAttachments(message(messageId))).filter((a) => !a.IsInline).map((a) => a.Name)
       : [],
   };
 }
@@ -606,7 +627,7 @@ export async function mailReply(
   const data = (await outlookPatch(`/messages/${draft.Id}`, {
     Body: { ContentType: "HTML", Content: newContent },
   })) as MailMessage;
-  await attachToDraft(draft.Id, attachments);
+  await attachFiles(message(draft.Id), attachments);
 
   console.log(`${c.green}Reply draft created.${c.reset}`);
   console.log(`${c.bold}Subject:${c.reset} ${data.Subject}`);
@@ -707,6 +728,7 @@ interface CalendarEvent {
     Type: string;
     Status: { Response: string };
   }>;
+  HasAttachments?: boolean;
   WebLink?: string;
   IsCancelled?: boolean;
 }
@@ -732,6 +754,7 @@ export async function calendarList(options: {
   }
 
   printAccountHeader();
+  registerIds(data.value.map((ev) => ev.Id));
   let currentDate = "";
   for (const ev of data.value) {
     if (ev.IsCancelled) continue;
@@ -756,7 +779,7 @@ export async function calendarList(options: {
     const org = ev.Organizer?.EmailAddress?.Name ? ` ${c.green}(${ev.Organizer.EmailAddress.Name})${c.reset}` : "";
     const cancelled = ev.Subject?.startsWith("Canceled:") ? `${c.dim}${c.red}` : `${c.bold}`;
 
-    console.log(`  ${statusTag} ${timeStr}  ${cancelled}${ev.Subject}${c.reset}${loc}${org}`);
+    console.log(`  ${c.yellow}${shortId(ev.Id)}${c.reset} ${statusTag} ${timeStr}  ${cancelled}${ev.Subject}${c.reset}${loc}${org}`);
   }
 
   if (options.user) {
@@ -770,7 +793,7 @@ export async function calendarRead(
   options: { json?: boolean }
 ): Promise<void> {
   const data = (await outlookGet(
-    `/events/${eventId}?$select=Subject,Start,End,Location,Organizer,Body,Attendees,IsAllDay,ShowAs,WebLink`
+    `/events/${eventId}?$select=Subject,Start,End,Location,Organizer,Body,Attendees,IsAllDay,ShowAs,HasAttachments,WebLink`
   )) as CalendarEvent;
 
   if (options.json) {
@@ -807,6 +830,11 @@ export async function calendarRead(
     }
   }
 
+  if (data.HasAttachments) {
+    const names = (await listAttachments(event(eventId))).map((a) => a.Name).join(", ");
+    console.log(`${c.bold}Attach:${c.reset}    ${c.yellow}${names}${c.reset}`);
+  }
+
   if (data.WebLink) {
     console.log(`${c.bold}Link:${c.reset}      ${c.dim}${data.WebLink}${c.reset}`);
   }
@@ -820,6 +848,29 @@ export async function calendarRead(
         : data.Body.Content;
     console.log(content);
   }
+}
+
+/** 予定にローカルのファイルを添付する */
+export async function calendarAttach(eventId: string, paths: string[]): Promise<void> {
+  const files = loadLocalAttachments(paths);
+  const ev = (await outlookGet(`/events/${eventId}?$select=Subject,Attendees`)) as CalendarEvent;
+
+  await attachFiles(event(eventId), files);
+
+  console.log(`${c.green}Attached to event.${c.reset}`);
+  console.log(`${c.bold}Subject:${c.reset} ${ev.Subject}`);
+  const attendees = ev.Attendees?.length ?? 0;
+  if (attendees > 0) {
+    console.log(`${c.yellow}出席者が ${attendees} 人いる予定です。${c.reset}出席者に見せるには Outlook で予定の更新を送ってください`);
+  }
+}
+
+/** 予定の添付を一覧する（list）か、outDir に保存する */
+export async function calendarAttachments(
+  eventId: string,
+  options: { outDir?: string; list?: boolean }
+): Promise<void> {
+  await showOrSaveAttachments(event(eventId), options);
 }
 
 export async function calendarToday(options?: { user?: string }): Promise<void> {
@@ -848,6 +899,7 @@ export async function calendarToday(options?: { user?: string }): Promise<void> 
     return;
   }
 
+  registerIds(data.value.map((ev) => ev.Id));
   for (const ev of data.value) {
     const s = new Date(ev.Start.DateTime + "Z");
     const e = new Date(ev.End.DateTime + "Z");
@@ -863,7 +915,7 @@ export async function calendarToday(options?: { user?: string }): Promise<void> 
     const loc = ev.Location?.DisplayName ? ` ${c.dim}@ ${ev.Location.DisplayName}${c.reset}` : "";
     const cancelled = ev.Subject?.startsWith("Canceled:") ? `${c.dim}${c.red}` : `${c.bold}`;
 
-    console.log(`  ${statusTag} ${timeStr}  ${cancelled}${ev.Subject}${c.reset}${loc}`);
+    console.log(`  ${c.yellow}${shortId(ev.Id)}${c.reset} ${statusTag} ${timeStr}  ${cancelled}${ev.Subject}${c.reset}${loc}`);
   }
 
   console.log(`\n${c.bold}${data.value.length}${c.reset} events`);

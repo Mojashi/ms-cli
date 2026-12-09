@@ -6,7 +6,7 @@ Microsoft Teams チャット・Outlook メール・カレンダーをターミ�
 
 - **Teams チャット** — 一覧・閲覧・検索・送信・既読マーク
 - **Outlook メール** — 一覧・閲覧・検索・下書き・送信・返信・添付ファイル
-- **カレンダー** — 今日の予定・一覧・詳細・複数ユーザーのスケジュール表示・空きスロット検索
+- **カレンダー** — 今日の予定・一覧・詳細・添付ファイル・複数ユーザーのスケジュール表示・空きスロット検索
 - **SharePoint / OneDrive** — サイト・ファイルの検索、ダウンロード、アップロード
 - **Microsoft Forms** — フォーム、質問、回答の参照
 - **送信確認** — 送信系操作は中身のプレビューを見せたうえで macOS の認証が必須（Claude Code 経由でも安全）
@@ -91,6 +91,7 @@ ms-cli mail send <id>            # 下書き送信 (プレビュー＋認証)
 # カレンダー
 ms-cli cal today                 # 今日の予定
 ms-cli cal list -d 7             # 7日分
+ms-cli cal attach <id> a.pdf     # 予定にファイルを添付
 ms-cli cal schedule user1@example.com user2@example.com
 ms-cli cal find-slot user1@example.com --duration 30
 ```

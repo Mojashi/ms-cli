@@ -195,9 +195,20 @@ ms-cli cal list -d 3 -n 50          # 3日分、最大50件
 
 ### 予定の詳細
 ```bash
-ms-cli cal read <event-id>          # 出席者・場所・本文表示
+ms-cli cal read <event-id>          # 出席者・場所・添付名・本文表示
 ms-cli cal read <event-id> --json   # JSON出力
 ```
+
+`<event-id>` は `cal list` / `cal today` の各行の先頭に出る短い英数字。
+
+### 予定の添付
+```bash
+ms-cli cal attach <event-id> a.pdf b.xlsx       # 予定にファイルを添付（1件150MBまで）
+ms-cli cal attachments <event-id> -l            # 添付の一覧
+ms-cli cal attachments <event-id> -o ./out      # 添付を保存
+```
+
+出席者がいる予定に添付しても、出席者へ更新は送られない。見せたいときは Outlook で予定の更新を送る。
 
 ### 他ユーザーのスケジュール確認
 ```bash

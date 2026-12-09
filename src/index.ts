@@ -5,7 +5,7 @@ import { tokenStatus, refresh, isTokenValid, tryRefresh, webViewLogin, authList,
 import { listAccounts } from "./config.js";
 import { unescapeNewlines } from "./text-html.js";
 import { chatList, chatRead, chatSend, chatMarkRead, chatThread, chatLabel, chatListEntries, printChatEntries, type ChatEntry } from "./api.js";
-import { mailList, mailRead, mailSearch, mailDraft, mailSend, draftOutgoing, mailCompose, mailReply, mailOpen, mailAttachments, calendarList, calendarRead, calendarToday, calendarSchedule, calendarFindSlot } from "./outlook-api.js";
+import { mailList, mailRead, mailSearch, mailDraft, mailSend, draftOutgoing, mailCompose, mailReply, mailOpen, mailAttachments, calendarList, calendarRead, calendarToday, calendarAttach, calendarAttachments, calendarSchedule, calendarFindSlot } from "./outlook-api.js";
 import { spSites, spDrives, spFiles, spDownload, spSearch, spRecent, spOpen, spUpload, spConvert, spDelete, spUploadConvert, spMkdir, spShare, uploadChatFile } from "./sharepoint-api.js";
 import { chatSearch } from "./teams-search.js";
 import { formsList, formsRead, formsResponses, formsGroup } from "./forms-api.js";
@@ -460,7 +460,23 @@ cal
   .description("Show event details")
   .option("--json", "Output raw JSON")
   .action(async (id: string, opts) => {
-    await calendarRead(id, { json: opts.json });
+    await calendarRead(resolveId(id), { json: opts.json });
+  });
+
+cal
+  .command("attach <id> <paths...>")
+  .description("Attach local files to an event (each ≤150MB)")
+  .action(async (id: string, paths: string[]) => {
+    await calendarAttach(resolveId(id), paths);
+  });
+
+cal
+  .command("attachments <id>")
+  .description("List or download attachments from an event")
+  .option("-l, --list", "List attachments without downloading")
+  .option("-o, --out-dir <dir>", "Output directory (default: current dir)")
+  .action(async (id: string, opts) => {
+    await calendarAttachments(resolveId(id), { list: opts.list, outDir: opts.outDir });
   });
 
 cal
